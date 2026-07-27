@@ -1,0 +1,1 @@
+"""BeeSafe source package."""

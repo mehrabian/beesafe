@@ -1,0 +1,22 @@
+name: beesafe
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - rdkit
+  - scikit-learn
+  - xgboost
+  - pandas
+  - numpy
+  - matplotlib
+  - seaborn
+  - umap-learn
+  - jupyter
+  - joblib
+  - fastapi
+  - uvicorn
+  - pytest
+  - pip
+  - pip:
+      - ucimlrepo
+      - shap

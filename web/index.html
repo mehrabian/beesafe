@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BeeSafe — Pollinator Toxicity Predictor</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --text: #e7ecf3;
+      --muted: #9aa8bc;
+      --accent: #f5c542;
+      --danger: #e85d5d;
+      --ok: #3ecf8e;
+      --border: #2a3548;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    header {
+      padding: 1.25rem 1.5rem; border-bottom: 1px solid var(--border);
+      background: linear-gradient(120deg, #1a2332, #243049);
+    }
+    header h1 { margin: 0 0 0.35rem; font-size: 1.4rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.9rem; max-width: 70ch; }
+    main {
+      display: grid; grid-template-columns: 1.2fr 1fr; gap: 1rem;
+      padding: 1rem; max-width: 1200px; margin: 0 auto;
+    }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 1rem;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
+    input[type=text] {
+      width: 100%; padding: 0.65rem 0.75rem; border-radius: 8px;
+      border: 1px solid var(--border); background: #0f1419; color: var(--text);
+    }
+    button {
+      margin-top: 0.75rem; padding: 0.65rem 1rem; border: 0; border-radius: 8px;
+      background: var(--accent); color: #1a1200; font-weight: 600; cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .gauge {
+      height: 14px; border-radius: 999px; background: #2a3548; overflow: hidden; margin: 0.75rem 0;
+    }
+    .gauge > span { display: block; height: 100%; background: linear-gradient(90deg, var(--ok), var(--accent), var(--danger)); }
+    .badge {
+      display: inline-block; padding: 0.25rem 0.6rem; border-radius: 999px;
+      font-size: 0.8rem; font-weight: 600;
+    }
+    .badge.in { background: rgba(62,207,142,0.15); color: var(--ok); }
+    .badge.out { background: rgba(232,93,93,0.15); color: var(--danger); }
+    .badge.toxic { background: rgba(232,93,93,0.2); color: var(--danger); }
+    .badge.safe { background: rgba(62,207,142,0.2); color: var(--ok); }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--border); }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+    #ketcher-host {
+      height: 360px; border: 1px solid var(--border); border-radius: 8px;
+      background: #fff; margin-bottom: 0.75rem;
+    }
+    .error { color: var(--danger); margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>BeeSafe — Pollinator Toxicity Predictor</h1>
+    <p>
+      Pre-synthesis triage for acute honey-bee toxicity (Apis mellifera).
+      Not a regulatory substitute. Training data: ApisTox (CC-BY-NC-4.0). Non-commercial demo.
+    </p>
+  </header>
+  <main>
+    <section class="card">
+      <label for="smiles">SMILES (or draw below)</label>
+      <input id="smiles" type="text" placeholder="e.g. CCN(CC)c1c(cc(c(n1)Cl)C)C(=O)NCc2ccc(Cl)nc2" />
+      <div id="ketcher-host">
+        <iframe
+          id="ketcher-frame"
+          title="Ketcher"
+          style="width:100%;height:100%;border:0;border-radius:8px;"
+          src="https://unpkg.com/ketcher-standalone@2.7.0/dist/index.html"
+        ></iframe>
+      </div>
+      <p class="muted">If the sketcher fails to load, paste SMILES above and predict.</p>
+      <button id="predict-btn">Predict bee toxicity</button>
+      <button id="from-sketcher" style="background:#6ea8fe;color:#041428;margin-left:0.5rem;">
+        Use sketcher SMILES
+      </button>
+      <div id="error" class="error"></div>
+    </section>
+
+    <section class="card" id="results">
+      <h2 style="margin-top:0;">Result</h2>
+      <p class="muted">Submit a molecule to see calibrated risk, AD flag, and nearest analogs.</p>
+      <div id="result-body" hidden>
+        <p>
+          Prediction:
+          <span id="pred-badge" class="badge"></span>
+          &nbsp; P(bee-toxic) = <strong id="prob"></strong>
+        </p>
+        <div class="gauge"><span id="gauge-fill" style="width:0%"></span></div>
+        <p>
+          Applicability domain:
+          <span id="ad-badge" class="badge"></span>
+          &nbsp; max Tanimoto = <span id="tanimoto"></span>
+        </p>
+        <p class="muted">Standardized: <code id="std-smi"></code></p>
+        <h3>Nearest known analogs</h3>
+        <table>
+          <thead><tr><th>SMILES</th><th>Label</th><th>Tanimoto</th></tr></thead>
+          <tbody id="analogs"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const smilesEl = document.getElementById("smiles");
+    const errEl = document.getElementById("error");
+    const btn = document.getElementById("predict-btn");
+    const fromSketch = document.getElementById("from-sketcher");
+
+    async function getKetcherSmiles() {
+      const frame = document.getElementById("ketcher-frame");
+      try {
+        const ketcher = frame.contentWindow.ketcher;
+        if (!ketcher) return null;
+        return await ketcher.getSmiles();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    fromSketch.addEventListener("click", async () => {
+      const smi = await getKetcherSmiles();
+      if (!smi) {
+        errEl.textContent = "Could not read SMILES from sketcher — paste manually.";
+        return;
+      }
+      smilesEl.value = smi;
+      errEl.textContent = "";
+    });
+
+    btn.addEventListener("click", async () => {
+      errEl.textContent = "";
+      let smi = smilesEl.value.trim();
+      if (!smi) {
+        smi = (await getKetcherSmiles()) || "";
+        smilesEl.value = smi;
+      }
+      if (!smi) {
+        errEl.textContent = "Provide a SMILES string.";
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await fetch("/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ smiles: smi }),
+        });
+        if (!res.ok) {
+          const detail = await res.json().catch(() => ({}));
+          throw new Error(detail.detail || res.statusText);
+        }
+        const data = await res.json();
+        document.getElementById("result-body").hidden = false;
+        const pred = document.getElementById("pred-badge");
+        pred.textContent = data.prediction;
+        pred.className = "badge " + (data.prediction === "bee-toxic" ? "toxic" : "safe");
+        document.getElementById("prob").textContent = data.prob_bee_toxic.toFixed(3);
+        document.getElementById("gauge-fill").style.width = (data.prob_bee_toxic * 100) + "%";
+        const ad = document.getElementById("ad-badge");
+        ad.textContent = data.in_domain ? "in-domain" : "OUT OF DOMAIN";
+        ad.className = "badge " + (data.in_domain ? "in" : "out");
+        document.getElementById("tanimoto").textContent = data.max_train_tanimoto.toFixed(3);
+        document.getElementById("std-smi").textContent = data.standardized;
+        const tbody = document.getElementById("analogs");
+        tbody.innerHTML = "";
+        for (const hit of data.nearest_analogs) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td><code>${hit.smiles}</code></td>
+            <td>${hit.label === 1 ? "toxic" : "low-risk"}</td>
+            <td>${hit.tanimoto.toFixed(3)}</td>`;
+          tbody.appendChild(tr);
+        }
+      } catch (e) {
+        errEl.textContent = String(e.message || e);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
